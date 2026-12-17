@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>⚡ Pro Video Downloader</title>
+<style>
+:root {
+  --bg: #0a0a15; --bg2: #12121e; --card: rgba(25,25,45,0.85);
+  --border: #2a2a44; --text: #e6e6f0; --muted: #9a9ab0;
+  --accent: #7b5cff; --accent2: #ff5ca8; --success: #5cff9a; --error: #ff5c7c;
+}
+[data-theme="light"] {
+  --bg: #f5f5fa; --bg2: #ffffff; --card: rgba(255,255,255,0.9);
+  --border: #e0e0ea; --text: #1a1a2e; --muted: #6a6a85;
+  --accent: #5c3cff; --accent2: #e63c8a; --success: #00a854; --error: #d63031;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  background: radial-gradient(circle at top, var(--bg2) 0%, var(--bg) 100%);
+  color: var(--text); min-height: 100vh;
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 24px 16px; transition: background 0.3s, color 0.3s;
+}
+.card {
+  width: 100%; max-width: 720px;
+  background: var(--card); backdrop-filter: blur(16px);
+  border: 1px solid var(--border); border-radius: 24px;
+  padding: 32px 26px; box-shadow: 0 24px 64px rgba(0,0,0,0.5);
+  position: relative; animation: slideUp 0.5s ease;
+}
+@keyframes slideUp { from { opacity:0; transform: translateY(20px); } }
+.theme-toggle {
+  position: absolute; top: 18px; right: 20px;
+  background: var(--border); border: none; color: var(--text);
+  width: 40px; height: 40px; border-radius: 50%;
+  cursor: pointer; font-size: 18px; transition: transform 0.2s;
+}
+.theme-toggle:hover { transform: scale(1.1) rotate(15deg); }
+.logo {
+  text-align: center; font-size: 28px; font-weight: 800;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  margin-bottom: 6px;
+}
+.subtitle { text-align: center; color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+.input-row { display: flex; gap: 8px; margin-bottom: 16px; }
+input[type="text"] {
+  flex: 1; background: var(--bg2); border: 1px solid var(--border);
+  border-radius: 12px; padding: 14px 16px; color: var(--text);
+  font-size: 14px; outline: none; transition: border 0.2s;
+}
+input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(123,92,255,0.15); }
+.icon-btn {
+  background: var(--border); border: none; color: var(--text);
+  padding: 0 14px; border-radius: 12px; cursor: pointer; font-size: 16px;
+  transition: background 0.2s;
+}
+.icon-btn:hover { background: var(--accent); color: #fff; }
+.primary-btn {
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  border: none; color: #fff; padding: 14px 22px; border-radius: 12px;
+  font-weight: 600; cursor: pointer; font-size: 14px; white-space: nowrap;
+  transition: transform 0.15s, opacity 0.2s;
+}
+.primary-btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(123,92,255,0.4); }
+.primary-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.info-box {
+  display: none; background: var(--bg2); border: 1px solid var(--border);
+  border-radius: 16px; padding: 14px; margin-bottom: 16px; gap: 14px; align-items: center;
+  animation: slideUp 0.3s ease;
+}
+.info-box.show { display: flex; }
+.info-box img { width: 120px; height: 76px; object-fit: cover; border-radius: 10px; flex-shrink: 0; }
+.info-text { flex: 1; min-width: 0; }
+.info-text .title { font-weight: 700; font-size: 14px; margin-bottom: 4px;
+  overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.info-text .meta { font-size: 12px; color: var(--muted); line-height: 1.6; }
+.section-title { font-size: 12px; color: var(--muted); font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.5px; margin: 18px 0 10px; }
+.qualities { display: none; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.qualities.show { display: grid; }
+.q-btn {
+  background: var(--bg2); border: 1px solid var(--border);
+  color: var(--text); padding: 13px 8px; border-radius: 12px;
+  font-weight: 600; cursor: pointer; font-size: 13px;
+  transition: all 0.2s; position: relative;
+}
+.q-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: linear-gradient(135deg, rgba(123,92,255,0.15), rgba(255,92,168,0.15));
+  transform: translateY(-2px);
+}
+.q-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.q-btn.mp3 {
+  grid-column: 1 / -1;
+  background: linear-gradient(135deg, rgba(255,92,168,0.12), rgba(123,92,255,0.12));
+  border-color: var(--accent2);
+}
+.q-btn .best-tag {
+  position: absolute; top: -6px; right: 6px;
+  background: var(--accent); color: #fff; font-size: 9px;
+  padding: 2px 6px; border-radius: 4px; font-weight: 700;
+}
+.options-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.option {
+  display: flex; align-items: center; gap: 6px;
+  background: var(--bg2); border: 1px solid var(--border);
+  padding: 8px 12px; border-radius: 10px; font-size: 12px;
+  cursor: pointer; transition: border 0.2s;
+}
+.option:hover { border-color: var(--accent); }
+.option select, .option input[type="checkbox"] {
+  background: transparent; border: none; color: var(--text);
+  outline: none; cursor: pointer; font-size: 12px;
+}
+.progress-wrap { display: none; margin-top: 16px; }
+.progress-wrap.show { display: block; }
+.progress-bar {
+  height: 10px; background: var(--bg2); border-radius: 10px;
+  overflow: hidden; border: 1px solid var(--border);
+}
+.progress-fill {
+  height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent2));
+  width: 0%; transition: width 0.3s; border-radius: 10px;
+  position: relative; overflow: hidden;
+}
+.progress-fill::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3), transparent);
+  animation: shimmer 1.5s infinite;
+}
+@keyframes shimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+.progress-info {
+  display: flex; justify-content: space-between; margin-top: 8px;
+  font-size: 12px; color: var(--muted);
+}
+.progress-info span b { color: var(--text); }
+.status {
+  display: none; margin-top: 16px; padding: 12px 14px;
+  border-radius: 12px; font-size: 13px; text-align: center;
+}
+.status.show { display: block; animation: slideUp 0.3s ease; }
+.status.error { background: rgba(255,92,124,0.1); border: 1px solid var(--error); color: var(--error); }
+.status.success { background: rgba(92,255,154,0.1); border: 1px solid var(--success); color: var(--success); }
+.status.info { background: rgba(123,92,255,0.1); border: 1px solid var(--accent); }
+.history { margin-top: 22px; }
+.history-empty { text-align: center; color: var(--muted); font-size: 12px; padding: 12px; }
+.history-item {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg2); border: 1px solid var(--border);
+  padding: 10px 12px; border-radius: 10px; margin-bottom: 6px;
+  cursor: pointer; transition: border 0.2s;
+  font-size: 12px;
+}
+.history-item:hover { border-color: var(--accent); }
+.history-item .h-icon { font-size: 16px; }
+.history-item .h-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.history-item .h-time { color: var(--muted); font-size: 11px; }
+.playlist-list { display: none; max-height: 300px; overflow-y: auto;
+  background: var(--bg2); border-radius: 12px; padding: 8px; margin-top: 10px; }
+.playlist-list.show { display: block; }
+.playlist-entry {
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 10px; border-radius: 8px; cursor: pointer;
+  font-size: 12px; transition: background 0.2s;
+}
+.playlist-entry:hover { background: var(--border); }
+.playlist-entry img { width: 60px; height: 40px; object-fit: cover; border-radius: 6px; }
+.playlist-entry .p-title { flex: 1; overflow: hidden; text-overflow: ellipsis;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.password-modal {
+  display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7);
+  z-index: 1000; align-items: center; justify-content: center; padding: 20px;
+}
+.password-modal.show { display: flex; }
+.password-modal .modal-content {
+  background: var(--card); padding: 24px; border-radius: 16px;
+  max-width: 400px; width: 100%; border: 1px solid var(--border);
+}
+.password-modal input {
+  width: 100%; background: var(--bg2); border: 1px solid var(--border);
+  padding: 12px; border-radius: 10px; color: var(--text); margin: 12px 0;
+}
+.footer { text-align: center; margin-top: 22px; font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="card">
+  <button class="theme-toggle" id="themeToggle">🌙</button>
+  <div class="logo">⚡ Pro Video Downloader</div>
+  <div class="subtitle">YouTube • Instagram • Facebook • TikTok • +1000 sites</div>
+  <div class="input-row">
+    <input type="text" id="urlInput" placeholder="Video link paste karein..." autocomplete="off"/>
+    <button class="icon-btn" id="pasteBtn" title="Paste">📋</button>
+    <button class="primary-btn" id="fetchBtn">Fetch</button>
+  </div>
+  <div class="info-box" id="infoBox">
+    <img id="thumb" alt=""/>
+    <div class="info-text">
+      <div class="title" id="title">—</div>
+      <div class="meta" id="meta">—</div>
+    </div>
+  </div>
+  <div class="playlist-list" id="playlistList"></div>
+  <div id="optionsArea" style="display:none;">
+    <div class="section-title">🎬 Video Quality</div>
+    <div class="qualities" id="qualities">
+      <button class="q-btn" data-q="360">360p</button>
+      <button class="q-btn" data-q="480">480p</button>
+      <button class="q-btn" data-q="720">720p</button>
+      <button class="q-btn" data-q="1080">1080p</button>
+      <button class="q-btn" data-q="1440">1440p</button>
+      <button class="q-btn" data-q="2160">2160p (4K)</button>
+      <button class="q-btn mp3" data-q="mp3">🎵 Audio Only</button>
+    </div>
+    <div class="options-row">
+      <div class="option">
+        <span>🎵 Audio format:</span>
+        <select id="audioFormat">
+          <option value="mp3">MP3</option>
+          <option value="m4a">M4A</option>
+          <option value="wav">WAV</option>
+        </select>
+      </div>
+      <label class="option">
+        <input type="checkbox" id="subtitlesCheck"/>
+        <span>📝 Subtitles (EN+HI)</span>
+      </label>
+    </div>
+  </div>
+  <div class="progress-wrap" id="progressWrap">
+    <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+    <div class="progress-info">
+      <span><b id="progressPercent">0%</b> • <span id="progressSize">0 MB / 0 MB</span></span>
+      <span><b id="progressSpeed">0 MB/s</b> • ETA <span id="progressEta">–</span></span>
+    </div>
+  </div>
+  <div class="status" id="status"></div>
+  <div class="history" id="history"></div>
+  <div class="footer">Powered by yt-dlp + aria2c • No signup • Free</div>
+</div>
+<div class="password-modal" id="passwordModal">
+  <div class="modal-content">
+    <h3 style="margin-bottom:8px;">🔒 Password Required</h3>
+    <p style="font-size:12px;color:var(--muted);">This server is password protected.</p>
+    <input type="password" id="passwordInput" placeholder="Enter password..."/>
+    <button class="primary-btn" id="passwordSubmit" style="width:100%;">Unlock</button>
+  </div>
+</div>
+<script>
+const API_BASE = window.API_BASE_URL || '';
+const urlInput = document.getElementById('urlInput');
+const fetchBtn = document.getElementById('fetchBtn');
+const infoBox = document.getElementById('infoBox');
+const thumb = document.getElementById('thumb');
+const titleEl = document.getElementById('title');
+const metaEl = document.getElementById('meta');
+const qualitiesEl = document.getElementById('qualities');
+const optionsArea = document.getElementById('optionsArea');
+const progressWrap = document.getElementById('progressWrap');
+const progressFill = document.getElementById('progressFill');
+const progressPercent = document.getElementById('progressPercent');
+const progressSize = document.getElementById('progressSize');
+const progressSpeed = document.getElementById('progressSpeed');
+const progressEta = document.getElementById('progressEta');
+const statusEl = document.getElementById('status');
+const historyEl = document.getElementById('history');
+const playlistList = document.getElementById('playlistList');
+const audioFormatSel = document.getElementById('audioFormat');
+const subtitlesCheck = document.getElementById('subtitlesCheck');
+let currentUrl = null;
+let currentTask = null;
+let eventSource = null;
+let password = localStorage.getItem('vd_password') || '';
+// ---------- THEME ----------
+const themeToggle = document.getElementById('themeToggle');
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  themeToggle.textContent = t === 'dark' ? '🌙' : '☀️';
+  localStorage.setItem('vd_theme', t);
+}
+themeToggle.addEventListener('click', () => {
+  applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+});
+applyTheme(localStorage.getItem('vd_theme') || 'dark');
+// ---------- HELPERS ----------
+function showStatus(msg, type = 'info') {
+  statusEl.textContent = msg;
+  statusEl.className = 'status show ' + type;
+}
+function hideStatus() { statusEl.className = 'status'; }
+function setBusy(busy) {
+  fetchBtn.disabled = busy;
+  document.querySelectorAll('.q-btn').forEach(b => b.disabled = busy);
+}
+function formatBytes(b) {
+  if (!b) return '0 B';
+  const k = 1024, sizes = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(b) / Math.log(k));
+  return (b / Math.pow(k, i)).toFixed(1) + ' ' + sizes[i];
+}
+function formatDuration(s) {
+  if (!s) return 'N/A';
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = Math.floor(s % 60);
+  return (h ? h + ':' : '') + `${m}:${String(sec).padStart(2, '0')}`;
+}
+function formatViews(v) {
+  if (!v) return '';
+  if (v >= 1e9) return (v / 1e9).toFixed(1) + 'B views';
+  if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M views';
+  if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K views';
+  return v + ' views';
+}
+// ---------- AUTH ----------
+function authHeaders(extra = {}) {
+  const h = { 'Content-Type': 'application/json', ...extra };
+  if (password) h['X-Password'] = password;
+  return h;
+}
+// Password query param for EventSource / file transfer (no custom headers possible there)
+function pwQuery() {
+  return password ? `?password=${encodeURIComponent(password)}` : '';
+}
+// ---------- CLIPBOARD ----------
+document.getElementById('pasteBtn').addEventListener('click', async () => {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) urlInput.value = text.trim();
+  } catch { showStatus('Clipboard access denied.', 'error'); }
+});
+// ---------- FETCH INFO ----------
+fetchBtn.addEventListener('click', fetchInfo);
+urlInput.addEventListener('keydown', e => { if (e.key === 'Enter') fetchInfo(); });
+async function fetchInfo() {
+  const url = urlInput.value.trim();
+  if (!url) return showStatus('⚠️ Pehle link paste karein.', 'error');
+  hideStatus();
+  playlistList.classList.remove('show');
+  playlistList.innerHTML = '';
+  infoBox.classList.remove('show');
+  optionsArea.style.display = 'none';
+  progressWrap.classList.remove('show');
+  setBusy(true);
+  showStatus('🔍 Video info nikali ja rahi hai...', 'info');
+  try {
+    const res = await fetch(`${API_BASE}/api/info`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({ url })
+    });
+    if (res.status === 401) {
+      showPasswordModal();
+      throw new Error('Password required');
+    }
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to fetch info');
+    currentUrl = url;
+    thumb.src = data.thumbnail || '';
+    titleEl.textContent = data.title || 'Untitled';
+    const metaParts = [];
+    if (data.duration) metaParts.push('⏱ ' + formatDuration(data.duration));
+    if (data.uploader) metaParts.push('👤 ' + data.uploader);
+    if (data.view_count) metaParts.push('👁 ' + formatViews(data.view_count));
+    metaEl.textContent = metaParts.join(' • ');
+    infoBox.classList.add('show');
+    if (data.is_playlist && data.entries?.length) {
+      showStatus(`📚 Playlist detected (${data.entries.length} videos). Ek select karein.`, 'info');
+      renderPlaylist(data.entries);
+    } else {
+      showQualityOptions(data.available_heights || []);
+    }
+    addHistory(url, data.title || 'Untitled');
+    hideStatus();
+  } catch (e) {
+    if (!e.message.includes('Password')) showStatus('❌ ' + e.message, 'error');
+  } finally {
+    setBusy(false);
+  }
+}
+function showQualityOptions(availableHeights) {
+  optionsArea.style.display = 'block';
+  qualitiesEl.classList.add('show');
+  document.querySelectorAll('.q-btn').forEach(btn => {
+    const q = btn.dataset.q;
+    if (q === 'mp3') { btn.disabled = false; return; }
+    const h = parseInt(q);
+    const maxAvailable = Math.max(...availableHeights, 0);
+    if (h > maxAvailable) btn.disabled = true;
+  });
+}
+function renderPlaylist(entries) {
+  playlistList.classList.add('show');
+  playlistList.innerHTML = entries.map((e, i) => `
+    <div class="playlist-entry" data-url="${e.url || ''}">
+      ${e.thumbnail ? `<img src="${e.thumbnail}" alt=""/>` : '<span>🎬</span>'}
+      <div class="p-title">${i + 1}. ${e.title || 'Untitled'}</div>
+      <span style="color:var(--muted);">${e.duration ? formatDuration(e.duration) : ''}</span>
+    </div>
+  `).join('');
+  playlistList.querySelectorAll('.playlist-entry').forEach(el => {
+    el.addEventListener('click', () => {
+      const u = el.dataset.url;
+      if (u) { urlInput.value = u; fetchInfo(); }
+    });
+  });
+}
+// ---------- DOWNLOAD ----------
+document.querySelectorAll('.q-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    if (!currentUrl) return;
+    startDownload(currentUrl, btn.dataset.q);
+  });
+});
+async function startDownload(url, quality) {
+  showStatus('⏳ Download shuru ho raha hai...', 'info');
+  optionsArea.style.display = 'none';
+  progressWrap.classList.add('show');
+  progressFill.style.width = '0%';
+  progressPercent.textContent = '0%';
+  progressSize.textContent = '0 MB / 0 MB';
+  progressSpeed.textContent = '0 MB/s';
+  progressEta.textContent = '–';
+  setBusy(true);
+  try {
+    const res = await fetch(`${API_BASE}/api/download`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        url,
+        quality,
+        audio_format: audioFormatSel.value,
+        subtitles: subtitlesCheck.checked
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to start download');
+    currentTask = data.task_id;
+    listenProgress(currentTask, quality);
+  } catch (e) {
+    showStatus('❌ ' + e.message, 'error');
+    progressWrap.classList.remove('show');
+    setBusy(false);
+  }
+}
+function listenProgress(taskId, quality) {
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource(`${API_BASE}/api/progress/${taskId}${pwQuery()}`);
+  eventSource.onmessage = async (event) => {
+    const p = JSON.parse(event.data);
+    if (p.status === 'error') {
+      showStatus('❌ ' + (p.error || 'Download failed'), 'error');
+      progressWrap.classList.remove('show');
+      eventSource.close();
+      setBusy(false);
+      return;
+    }
+    if (p.status === 'finished') {
+      progressFill.style.width = '100%';
+      progressPercent.textContent = '100%';
+      eventSource.close();
+      showStatus('✅ Server-side download complete. Ab file transfer ho rahi hai...', 'success');
+      await triggerFileDownload(taskId);
+      return;
+    }
+    const downloaded = p.downloaded_bytes || 0;
+    const total = p.total_bytes || 0;
+    const percent = total > 0 ? Math.min(100, (downloaded / total) * 100) : 0;
+    progressFill.style.width = percent + '%';
+    progressPercent.textContent = percent.toFixed(1) + '%';
+    progressSize.textContent = `${formatBytes(downloaded)} / ${formatBytes(total)}`;
+    progressSpeed.textContent = p.speed ? formatBytes(p.speed) + '/s' : '–';
+    progressEta.textContent = p.eta ? p.eta + 's' : '–';
+  };
+  eventSource.onerror = () => {
+    eventSource.close();
+    showStatus('⚠️ Progress connection lost. Refresh to check status.', 'error');
+    setBusy(false);
+  };
+}
+// ---------- FILE DOWNLOAD FROM SERVER ----------
+async function triggerFileDownload(taskId) {
+  try {
+    const headRes = await fetch(`${API_BASE}/api/file/${taskId}${pwQuery()}`, { method: 'HEAD' });
+    if (!headRes.ok) throw new Error('File not ready');
+    const size = parseInt(headRes.headers.get('Content-Length') || '0');
+    const cd = headRes.headers.get('Content-Disposition') || '';
+    let filename = 'download';
+    const m = cd.match(/filename\*=UTF-8''([^;]+)/i) || cd.match(/filename="?([^";]+)"?/i);
+    if (m) filename = decodeURIComponent(m[1]);
+    // Small files: fetch with progress. Large: direct link
+    if (size > 500 * 1024 * 1024) {
+      window.location.href = `${API_BASE}/api/file/${taskId}${pwQuery()}`;
+      showStatus('✅ Browser download start ho gaya! Check your Downloads.', 'success');
+      setBusy(false);
+      return;
+    }
+    const res = await fetch(`${API_BASE}/api/file/${taskId}${pwQuery()}`);
+    const total = parseInt(res.headers.get('Content-Length') || '0');
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      const pct = total > 0 ? (received / total) * 100 : 0;
+      progressFill.style.width = pct + '%';
+      progressPercent.textContent = pct.toFixed(1) + '%';
+      progressSize.textContent = `${formatBytes(received)} / ${formatBytes(total)}`;
+      progressSpeed.textContent = '📥 Transferring...';
+      progressEta.textContent = '–';
+    }
+    const blob = new Blob(chunks);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    showStatus('✅ Download complete! File browser mein save ho gayi.', 'success');
+  } catch (e) {
+    showStatus('❌ File transfer error: ' + e.message, 'error');
+  } finally {
+    setBusy(false);
+  }
+}
+// ---------- HISTORY ----------
+function addHistory(url, title) {
+  const hist = JSON.parse(localStorage.getItem('vd_history') || '[]');
+  hist.unshift({ url, title, time: Date.now() });
+  localStorage.setItem('vd_history', JSON.stringify(hist.slice(0, 15)));
+  renderHistory();
+}
+function renderHistory() {
+  const hist = JSON.parse(localStorage.getItem('vd_history') || '[]');
+  if (!hist.length) {
+    historyEl.innerHTML = '';
+    return;
+  }
+  historyEl.innerHTML = '<div class="section-title">🕘 Recent Downloads</div>' +
+    hist.map(h => `
+      <div class="history-item" data-url="${h.url}">
+        <span class="h-icon">🎬</span>
+        <span class="h-title">${h.title}</span>
+        <span class="h-time">${timeAgo(h.time)}</span>
+      </div>
+    `).join('');
+  historyEl.querySelectorAll('.history-item').forEach(el => {
+    el.addEventListener('click', () => {
+      urlInput.value = el.dataset.url;
+      fetchInfo();
+    });
+  });
+}
+function timeAgo(t) {
+  const s = Math.floor((Date.now() - t) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  return Math.floor(s / 86400) + 'd ago';
+}
+renderHistory();
+// ---------- PASSWORD MODAL ----------
+function showPasswordModal() {
+  document.getElementById('passwordModal').classList.add('show');
+  document.getElementById('passwordInput').focus();
+}
+document.getElementById('passwordSubmit').addEventListener('click', () => {
+  const val = document.getElementById('passwordInput').value;
+  if (val) {
+    password = val;
+    localStorage.setItem('vd_password', val);
+    document.getElementById('passwordModal').classList.remove('show');
+    fetchInfo();
+  }
+});
+document.getElementById('passwordInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('passwordSubmit').click();
+});
+</script>
+</body>
+</html>
