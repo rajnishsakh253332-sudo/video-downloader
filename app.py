@@ -1,0 +1,258 @@
+import os, re, time, json, uuid, shutil, hashlib, threading, logging
+from functools import wraps
+from collections import defaultdict
+from flask import Flask, request, jsonify, send_file, render_template, Response, stream_with_context
+import yt_dlp
+
+# .env loader (simple, no dependency)
+_envp = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+if os.path.exists(_envp):
+    for _line in open(_envp):
+        _line = _line.strip()
+        if _line and not _line.startswith("#") and "=" in _line:
+            _k, _v = _line.split("=", 1)
+            os.environ.setdefault(_k.strip(), _v.strip())
+
+app = Flask(__name__)
+DOWNLOAD_DIR = os.environ.get("DOWNLOAD_DIR", "downloads")
+CACHE_DIR = os.environ.get("CACHE_DIR", "cache")
+AUTH_PASSWORD = os.environ.get("AUTH_PASSWORD", "")
+MAX_FILE_SIZE_MB = int(os.environ.get("MAX_FILE_SIZE_MB", "1024"))
+FILE_TTL_SECONDS = int(os.environ.get("FILE_TTL_SECONDS", "1800"))
+RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", "30"))
+INFO_CACHE_TTL = int(os.environ.get("INFO_CACHE_TTL", "3600"))
+os.makedirs(DOWNLOAD_DIR, exist_ok=True); os.makedirs(CACHE_DIR, exist_ok=True)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+log = logging.getLogger(__name__)
+progress_store = {}; lock = threading.Lock()
+rate_limit_store = defaultdict(list); rate_lock = threading.Lock()
+
+DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
+def base_opts():
+    # Environment fixes (same as Telegram bot): SSL cert check off for this
+    # VM's proxy, desktop UA (mobile UA gets blocked by Instagram).
+    return {"quiet": True, "no_warnings": True, "nocheckcertificate": True,
+            "retries": 5, "fragment_retries": 5, "extractor_retries": 2,
+            "socket_timeout": 30, "http_headers": {"User-Agent": DESKTOP_UA}}
+
+def friendly_error(e, url=""):
+    s = str(e)
+    if "youtube" in url.lower() or "youtu.be" in url.lower():
+        return "YouTube is server se download block kar raha hai bro. Instagram/Facebook/TikTok link try karo, wo chalega."
+    if "login" in s.lower() or "private" in s.lower():
+        return "Ye video private hai ya login mang raha hai bro, isliye download nahi ho sakta."
+    return s[:200]
+
+@app.after_request
+def add_cors(resp):
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, X-Password"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    return resp
+
+@app.route("/api/<path:_any>", methods=["OPTIONS"])
+def cors_preflight(_any): return ("", 204)
+
+def check_rate_limit(ip):
+    now = time.time()
+    with rate_lock:
+        arr = rate_limit_store[ip]
+        arr[:] = [t for t in arr if now - t < 60]
+        if len(arr) >= RATE_LIMIT_PER_MIN: return False
+        arr.append(now); return True
+
+def require_auth(f):
+    @wraps(f)
+    def wrapper(*args, **kwargs):
+        if not AUTH_PASSWORD: return f(*args, **kwargs)
+        pwd = (request.headers.get("X-Password") or request.args.get("password")
+               or (request.get_json(silent=True) or {}).get("password"))
+        if pwd != AUTH_PASSWORD: return jsonify({"error": "Unauthorized"}), 401
+        return f(*args, **kwargs)
+    return wrapper
+
+def cleanup_worker():
+    while True:
+        time.sleep(300); now = time.time()
+        for folder in (DOWNLOAD_DIR, CACHE_DIR):
+            for fn in os.listdir(folder):
+                path = os.path.join(folder, fn)
+                try:
+                    if os.path.isfile(path) and now - os.path.getmtime(path) > FILE_TTL_SECONDS:
+                        os.remove(path)
+                except Exception: pass
+        with lock:
+            for k in list(progress_store.keys()):
+                if now - progress_store[k].get("_created", now) > FILE_TTL_SECONDS * 2:
+                    del progress_store[k]
+threading.Thread(target=cleanup_worker, daemon=True).start()
+
+def cache_key(url): return hashlib.md5(url.encode()).hexdigest()
+def get_cached_info(url):
+    path = os.path.join(CACHE_DIR, f"{cache_key(url)}.json")
+    if os.path.exists(path):
+        try:
+            data = json.load(open(path))
+            if time.time() - data.get("_cached_at", 0) < INFO_CACHE_TTL: return data
+        except Exception: pass
+    return None
+def save_cached_info(url, info):
+    info["_cached_at"] = time.time()
+    json.dump(info, open(os.path.join(CACHE_DIR, f"{cache_key(url)}.json"), "w"))
+
+def build_ydl_opts(quality, audio_format="mp3", subtitles=False, task_id=None):
+    opts = base_opts()
+    opts.update({"noplaylist": True, "ignoreerrors": False,
+                 "concurrent_fragment_downloads": 8, "http_chunk_size": 10*1024*1024})
+    if shutil.which("aria2c"):
+        opts.update({"external_downloader": "aria2c",
+                     "external_downloader_args": ["-x","16","-s","16","-k","1M"]})
+    if task_id:
+        def hook(d):
+            with lock:
+                prev = progress_store.get(task_id, {})
+                progress_store[task_id] = {
+                    "status": d.get("status", "downloading"),
+                    "downloaded_bytes": d.get("downloaded_bytes", 0),
+                    "total_bytes": d.get("total_bytes") or d.get("total_bytes_estimate", 0),
+                    "speed": d.get("speed", 0), "eta": d.get("eta", 0),
+                    "_created": prev.get("_created", time.time())}
+        opts["progress_hooks"] = [hook]
+    if quality == "mp3":
+        fmt = audio_format if audio_format in ("mp3","m4a","wav") else "mp3"
+        opts.update({"format": "bestaudio/best",
+                     "postprocessors": [{"key": "FFmpegExtractAudio",
+                                         "preferredcodec": fmt, "preferredquality": "192"}]})
+    else:
+        h = int(quality)  # ValueError if invalid
+        opts.update({"format": f"bestvideo[height<={h}]+bestaudio/best[height<={h}]/best",
+                     "merge_output_format": "mp4"})
+    if subtitles:
+        opts.update({"writesubtitles": True, "subtitleslangs": ["en","hi"],
+                     "writeautomaticsub": True})
+    return opts
+
+@app.route("/")
+def index(): return render_template("index.html")
+
+@app.route("/api/health")
+def health():
+    return jsonify({"status": "ok", "aria2c": shutil.which("aria2c") is not None,
+                    "ffmpeg": shutil.which("ffmpeg") is not None,
+                    "auth_required": bool(AUTH_PASSWORD),
+                    "yt_dlp": yt_dlp.version.__version__})
+
+@app.route("/api/info", methods=["POST"])
+@require_auth
+def api_info():
+    if not check_rate_limit(request.remote_addr or "unknown"):
+        return jsonify({"error": "Too many requests. Wait 60 seconds."}), 429
+    url = ((request.get_json() or {}).get("url") or "").strip()
+    if not url: return jsonify({"error": "URL required"}), 400
+    if not re.match(r"^https?://", url): return jsonify({"error": "Invalid URL format"}), 400
+    cached = get_cached_info(url)
+    if cached:
+        cached.pop("_cached_at", None); return jsonify(cached)
+    opts = base_opts(); opts["noplaylist"] = False
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+        is_playlist = bool(info.get("entries"))
+        result = {"is_playlist": is_playlist, "title": info.get("title"),
+                  "thumbnail": info.get("thumbnail"), "duration": info.get("duration"),
+                  "uploader": info.get("uploader"), "view_count": info.get("view_count"),
+                  "url": url}
+        if is_playlist:
+            entries = [{"title": e.get("title"), "id": e.get("id"),
+                        "url": e.get("webpage_url"), "duration": e.get("duration"),
+                        "thumbnail": e.get("thumbnail")}
+                       for e in (info.get("entries") or [])[:30] if e]
+            result["entries"] = entries; result["playlist_count"] = len(entries)
+        else:
+            result["available_heights"] = sorted(
+                {f.get("height") for f in (info.get("formats") or []) if f.get("height")},
+                reverse=True)
+        save_cached_info(url, result)
+        result.pop("_cached_at", None)
+        return jsonify(result)
+    except Exception as e:
+        log.exception("info error")
+        return jsonify({"error": friendly_error(e, url)}), 500
+
+@app.route("/api/download", methods=["POST"])
+@require_auth
+def api_download():
+    if not check_rate_limit(request.remote_addr or "unknown"):
+        return jsonify({"error": "Too many requests. Wait 60 seconds."}), 429
+    data = request.get_json() or {}
+    url = (data.get("url") or "").strip(); quality = (data.get("quality") or "").strip()
+    audio_format = (data.get("audio_format") or "mp3").strip()
+    subtitles = bool(data.get("subtitles", False))
+    if not url or not quality: return jsonify({"error": "URL and quality required"}), 400
+    task_id = uuid.uuid4().hex[:12]; file_id = uuid.uuid4().hex
+    try:
+        opts = build_ydl_opts(quality, audio_format, subtitles, task_id=task_id)
+    except ValueError:
+        return jsonify({"error": "Invalid quality"}), 400
+    opts["outtmpl"] = os.path.join(DOWNLOAD_DIR, f"{file_id}.%(ext)s")
+    with lock: progress_store[task_id] = {"status": "starting", "_created": time.time()}
+    def run():
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+            ext = audio_format if quality == "mp3" else "mp4"
+            path = os.path.join(DOWNLOAD_DIR, f"{file_id}.{ext}")
+            if not os.path.exists(path):
+                for fn in os.listdir(DOWNLOAD_DIR):
+                    if fn.startswith(file_id):
+                        path = os.path.join(DOWNLOAD_DIR, fn); ext = fn.rsplit(".",1)[-1]; break
+            if not os.path.exists(path): raise Exception("Downloaded file not found")
+            size = os.path.getsize(path)
+            if size > MAX_FILE_SIZE_MB * 1024 * 1024:
+                os.remove(path); raise Exception(f"File too large ({size/1024/1024:.0f}MB)")
+            with lock:
+                prev = progress_store.get(task_id, {})
+                progress_store[task_id] = {"status": "finished", "filename": path,
+                    "title": info.get("title", "download"), "size": size, "ext": ext,
+                    "_created": prev.get("_created", time.time())}
+        except Exception as e:
+            log.exception("download error")
+            with lock:
+                prev = progress_store.get(task_id, {})
+                progress_store[task_id] = {"status": "error",
+                    "error": friendly_error(e, url),
+                    "_created": prev.get("_created", time.time())}
+    threading.Thread(target=run, daemon=True).start()
+    return jsonify({"task_id": task_id})
+
+@app.route("/api/progress/<task_id>")
+@require_auth
+def api_progress(task_id):
+    def event_stream():
+        while True:
+            with lock: p = progress_store.get(task_id)
+            if p is None:
+                yield f"data: {json.dumps({'status':'pending'})}\n\n"; time.sleep(0.5); continue
+            clean = {k: v for k, v in p.items() if not k.startswith("_") and k != "filename"}
+            yield f"data: {json.dumps(clean)}\n\n"
+            if p.get("status") in ("finished", "error"): break
+            time.sleep(0.5)
+    return Response(stream_with_context(event_stream()), mimetype="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+@app.route("/api/file/<task_id>")
+@require_auth
+def api_file(task_id):
+    with lock: p = progress_store.get(task_id)
+    if not p or p.get("status") != "finished":
+        return jsonify({"error": "File not ready"}), 404
+    path = p["filename"]
+    if not os.path.exists(path): return jsonify({"error": "File expired"}), 404
+    title = (p.get("title") or "download").replace("/","_").replace("\\","_")[:60]
+    ext = p.get("ext", "mp4")
+    mimetype = "video/mp4" if ext == "mp4" else f"audio/{'mpeg' if ext=='mp3' else ext}"
+    return send_file(path, as_attachment=True, download_name=f"{title}.{ext}",
+                     mimetype=mimetype, conditional=True)
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "5000")), threaded=True)

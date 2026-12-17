@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: rajnish-pro-video-downloader
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: AUTH_PASSWORD
+        sync: false
+      - key: MAX_FILE_SIZE_MB
+        value: "500"

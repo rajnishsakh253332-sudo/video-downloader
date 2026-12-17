@@ -1,0 +1,61 @@
+# ⚡ Pro Video Downloader (Rajnish)
+
+Flask + yt-dlp backend, single-page frontend. Password protected — sirf apne personal use ke liye.
+
+## Local run
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env   # AUTH_PASSWORD apna rakho
+./restart.sh           # gunicorn 127.0.0.1:5050
+```
+
+## Free deploy — Render
+1. render.com par account banao (GitHub se login).
+2. Is project ko GitHub repo me daalo (`.env` mat daalna!).
+3. Render → New → Web Service → repo select karo → Runtime: Docker.
+4. Environment me `AUTH_PASSWORD` = apna password set karo.
+5. Deploy — Render ek public URL dega. Note: free tier kuch der idle rehne par so jata hai, pehla open slow hoga. YouTube wahan bhi block ho sakta hai; Instagram/Facebook/TikTok chalta hai.
+
+## Free deploy — Hugging Face Spaces
+1. huggingface.co → New Space → SDK: Docker.
+2. Project files upload karo (`.env` nahi).
+3. Space Settings → Secrets me `AUTH_PASSWORD` daalo.
+4. Space build hokar public URL dega.
+
+## Notes
+- Password bina koi API use nahi kar sakta (401).
+- YouTube is server se block hai — site Hinglish me saaf batati hai.
+- Files 30 minute baad auto-delete hoti hain.
+- Gunicorn `-w 1 --threads 8` rakha hai (Dockerfile + run.sh dono me): progress_store in-memory hai, `-w 2` me progress/file request dusre worker par jaakar "task not found" de sakti hai.
+
+## Deploy — Ubuntu / Oracle Cloud VM
+```bash
+sudo apt update && sudo apt install -y python3 python3-pip python3-venv ffmpeg aria2 git
+git clone <repo-url> video-downloader && cd video-downloader
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env   # AUTH_PASSWORD aur MAX_FILE_SIZE_MB=500 set karo
+set -a; . ./.env; set +a
+.venv/bin/gunicorn -w 1 --threads 8 -b 0.0.0.0:5000 --timeout 600 app:app
+```
+Note: Oracle VM par port 5000 security list/ingress me kholna padega; lambe samay ke liye systemd service bana lo taaki reboot par khud chale.
+
+## Deploy — Termux (Android phone)
+Phone par hi chalega — koi server/hosting nahi chahiye. Termux app (F-Droid wala version) kholo:
+```bash
+pkg update && pkg install python ffmpeg aria2 git
+git clone <repo-url> video-downloader
+cd video-downloader
+pip install -r requirements.txt
+export AUTH_PASSWORD="apna-password-yahan-rakho"
+export MAX_FILE_SIZE_MB=500
+python app.py
+```
+Phir usi phone ke browser me kholo: **http://localhost:5000**
+
+Notes:
+- `AUTH_PASSWORD` zaroor set karo — bina iske koi bhi (same Wi-Fi par) site use kar sakta hai. `MAX_FILE_SIZE_MB=500` bhi set rakho taaki badi file phone ki storage na bhare.
+- Phone on rehna chahiye aur Termux band nahi hona chahiye — server Termux ke andar chalta hai. Termux notification me **Acquire wakelock** tap kar do (ya `termux-wake-lock` chalao) taaki Android background me app ko kill na kare.
+- Battery optimization me Termux ko "Unrestricted / Don't optimize" kar do, warna lambe download beech me ruk sakte hain.
+- Ye sirf usi phone par `localhost:5000` se khulega — public link nahi banta. Dusre device se chahiye toh same Wi-Fi par phone ka IP use karo (`http://<phone-ip>:5000`), lekin tab password aur bhi zaroori hai.
+- Band karne ke liye Termux me `Ctrl+C` dabao; dobara chalane ke liye `cd video-downloader && python app.py` (env dobara set karna hoga, ya `.env` file bana kar wahan likh do).
