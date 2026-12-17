@@ -483,8 +483,18 @@ function listenProgress(taskId, quality) {
 // ---------- FILE DOWNLOAD FROM SERVER ----------
 async function triggerFileDownload(taskId) {
   try {
-    const headRes = await fetch(`${API_BASE}/api/file/${taskId}${pwQuery()}`, { method: 'HEAD' });
-    if (!headRes.ok) throw new Error('File not ready');
+    let headRes = null;
+    for (let i = 0; i < 30; i++) {  // merge/processing ke liye wait karo
+      headRes = await fetch(`${API_BASE}/api/file/${taskId}${pwQuery()}`, { method: 'HEAD' });
+      if (headRes.ok) break;
+      showStatus('⏳ File taiyaar ho rahi hai bro, thoda wait karo...', 'info');
+      await new Promise(r => setTimeout(r, 2000));
+    }
+    if (!headRes.ok) {
+      let msg = 'File ready nahi hui bro, phir try karo.';
+      try { const j = await (await fetch(`${API_BASE}/api/file/${taskId}${pwQuery()}`)).json(); if (j.error) msg = j.error; } catch {}
+      throw new Error(msg);
+    }
     const size = parseInt(headRes.headers.get('Content-Length') || '0');
     const cd = headRes.headers.get('Content-Disposition') || '';
     let filename = 'download';
