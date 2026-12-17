@@ -38,7 +38,7 @@ def base_opts():
 def friendly_error(e, url=""):
     s = str(e)
     if "youtube" in url.lower() or "youtu.be" in url.lower():
-        return "YouTube is server se download block kar raha hai bro. Instagram/Facebook/TikTok link try karo, wo chalega."
+        return "YouTube ne is server ko block kiya bro (datacenter IP). Instagram/Facebook/TikTok chalega. Reason: " + s[:140]
     if "login" in s.lower() or "private" in s.lower():
         return "Ye video private hai ya login mang raha hai bro, isliye download nahi ho sakta."
     return s[:200]
@@ -100,19 +100,25 @@ def save_cached_info(url, info):
     info["_cached_at"] = time.time()
     json.dump(info, open(os.path.join(CACHE_DIR, f"{cache_key(url)}.json"), "w"))
 
-def build_ydl_opts(quality, audio_format="mp3", subtitles=False, task_id=None):
+def is_youtube(url):
+    return 'youtube.com' in url.lower() or 'youtu.be' in url.lower()
+
+def build_ydl_opts(quality, audio_format="mp3", subtitles=False, task_id=None, url="", player_client=None):
     opts = base_opts()
     opts.update({"noplaylist": True, "ignoreerrors": False,
                  "concurrent_fragment_downloads": 8, "http_chunk_size": 10*1024*1024})
-    if shutil.which("aria2c"):
+    # aria2c googlevideo par aksar 403/throttle deta hai -> YouTube par native downloader
+    if shutil.which("aria2c") and not is_youtube(url):
         opts.update({"external_downloader": "aria2c",
                      "external_downloader_args": ["-x","16","-s","16","-k","1M"]})
+    if is_youtube(url) and player_client:
+        opts["extractor_args"] = {"youtube": {"player_client": [player_client]}}
     if task_id:
         def hook(d):
             with lock:
                 prev = progress_store.get(task_id, {})
                 progress_store[task_id] = {
-                    "status": d.get("status", "downloading"),
+                    "status": "processing" if d.get("status") == "finished" else d.get("status", "downloading"),
                     "downloaded_bytes": d.get("downloaded_bytes", 0),
                     "total_bytes": d.get("total_bytes") or d.get("total_bytes_estimate", 0),
                     "speed": d.get("speed", 0), "eta": d.get("eta", 0),
@@ -120,12 +126,12 @@ def build_ydl_opts(quality, audio_format="mp3", subtitles=False, task_id=None):
         opts["progress_hooks"] = [hook]
     if quality == "mp3":
         fmt = audio_format if audio_format in ("mp3","m4a","wav") else "mp3"
-        opts.update({"format": "bestaudio/best",
+        opts.update({"format": "bestaudio[ext=m4a]/bestaudio/best",
                      "postprocessors": [{"key": "FFmpegExtractAudio",
                                          "preferredcodec": fmt, "preferredquality": "192"}]})
     else:
         h = int(quality)  # ValueError if invalid
-        opts.update({"format": f"bestvideo[height<={h}]+bestaudio/best[height<={h}]/best",
+        opts.update({"format": f"bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[height<={h}][ext=mp4]/best[height<={h}]/best",
                      "merge_output_format": "mp4"})
     if subtitles:
         opts.update({"writesubtitles": True, "subtitleslangs": ["en","hi"],
@@ -191,15 +197,31 @@ def api_download():
     if not url or not quality: return jsonify({"error": "URL and quality required"}), 400
     task_id = uuid.uuid4().hex[:12]; file_id = uuid.uuid4().hex
     try:
-        opts = build_ydl_opts(quality, audio_format, subtitles, task_id=task_id)
+        build_ydl_opts(quality, audio_format, subtitles, task_id=task_id, url=url)
     except ValueError:
         return jsonify({"error": "Invalid quality"}), 400
-    opts["outtmpl"] = os.path.join(DOWNLOAD_DIR, f"{file_id}.%(ext)s")
     with lock: progress_store[task_id] = {"status": "starting", "_created": time.time()}
     def run():
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=True)
+            # YouTube datacenter IP block kare toh alag player clients try karo
+            clients = [None, "android", "ios", "tv", "mweb", "web"] if is_youtube(url) else [None]
+            info = None; last_err = None
+            for client in clients:
+                # purani partial files saaf karo taaki galat file na uthe
+                for fn in os.listdir(DOWNLOAD_DIR):
+                    if fn.startswith(file_id):
+                        try: os.remove(os.path.join(DOWNLOAD_DIR, fn))
+                        except Exception: pass
+                opts = build_ydl_opts(quality, audio_format, subtitles, task_id=task_id, url=url, player_client=client)
+                opts["outtmpl"] = os.path.join(DOWNLOAD_DIR, f"{file_id}.%(ext)s")
+                try:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        info = ydl.extract_info(url, download=True)
+                    break
+                except Exception as e:
+                    last_err = e; log.warning("attempt client=%s failed: %s", client, str(e)[:160])
+            if info is None:
+                raise last_err or Exception("Download failed")
             ext = audio_format if quality == "mp3" else "mp4"
             path = os.path.join(DOWNLOAD_DIR, f"{file_id}.{ext}")
             if not os.path.exists(path):
@@ -245,7 +267,8 @@ def api_progress(task_id):
 def api_file(task_id):
     with lock: p = progress_store.get(task_id)
     if not p or p.get("status") != "finished":
-        return jsonify({"error": "File not ready"}), 404
+        st = (p or {}).get("status", "unknown")
+        return jsonify({"error": (p or {}).get("error") or f"File abhi ready nahi hai bro (status: {st}). Thoda wait karke phir try karo."}), 404
     path = p["filename"]
     if not os.path.exists(path): return jsonify({"error": "File expired"}), 404
     title = (p.get("title") or "download").replace("/","_").replace("\\","_")[:60]
