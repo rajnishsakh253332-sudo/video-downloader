@@ -1,4 +1,4 @@
-import os, re, time, json, uuid, shutil, hashlib, threading, logging, base64, tempfile
+import os, re, time, json, uuid, shutil, hashlib, threading, logging, base64, tempfile, urllib.request, urllib.error
 from functools import wraps
 from collections import defaultdict
 from flask import Flask, request, jsonify, send_file, render_template, Response, stream_with_context
@@ -34,7 +34,7 @@ DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 # a bot" bolta hai. Fix: (1) kai player clients ek-ek karke try, (2) optional
 # apni YouTube cookies (YT_COOKIES env: Netscape format ya uska base64),
 # (3) optional PO token (YT_PO_TOKEN env). Cookies kabhi code me hardcode nahi.
-YT_CLIENTS = ["tv", "ios", "mweb", "web_safari", "android_vr", "android", "web"]
+YT_CLIENTS = ["tv_embedded", "tv", "mweb", "web_safari", "ios", "android_vr", "android", "web"]
 _cookie_file = None
 def youtube_cookie_file():
     global _cookie_file
@@ -42,7 +42,7 @@ def youtube_cookie_file():
     path = os.environ.get("YT_COOKIES_FILE", "")
     if path and os.path.exists(path):
         _cookie_file = path; return path
-    raw = os.environ.get("YT_COOKIES", "").strip()
+    raw = (os.environ.get("YT_COOKIES", "") or os.environ.get("YOUTUBE_COOKIES_B64", "")).strip()
     if raw:
         try:
             text = raw if raw.startswith("#") or "\t" in raw else base64.b64decode(raw).decode()
@@ -54,11 +54,75 @@ def youtube_cookie_file():
     _cookie_file = ""; return None
 
 def youtube_extractor_args(client=None):
-    args = {}
+    args = {"player_skip": ["webpage"]}
     if client: args["player_client"] = [client]
     po = os.environ.get("YT_PO_TOKEN", "").strip()
     if po: args["po_token"] = [f"web+{po}"]
-    return {"youtube": args} if args else None
+    ea = {"youtube": args}
+    bg = os.environ.get("BGUTIL_BASE_URL", "").strip()
+    if bg: ea["youtubepot-bgutilhttp"] = {"base_url": [bg]}
+    return ea
+
+def apply_youtube_opts(opts, client=None):
+    """Rajnish ke bot-block fixes: clients, cookies, PO token, proxy, IPv4."""
+    opts["extractor_args"] = youtube_extractor_args(client)
+    opts["force_ipv4"] = True
+    cf = youtube_cookie_file()
+    if cf: opts["cookiefile"] = cf
+    proxy = os.environ.get("YT_PROXY", "").strip()
+    if proxy: opts["proxy"] = proxy
+    return opts
+
+def yt_video_id(url):
+    m = re.search(r"(?:youtu\.be/|youtube\.com/(?:watch\?v=|shorts/|embed/|live/))([A-Za-z0-9_-]{6,})", url)
+    return m.group(1) if m else None
+
+def _http_json(req, timeout=12):
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+def cobalt_fallback_info(url):
+    """Optional: apna Cobalt instance (COBALT_API_URL) se direct stream lo."""
+    base = os.environ.get("COBALT_API_URL", "").strip().rstrip("/")
+    if not base: return None
+    body = json.dumps({"url": url, "videoQuality": "1080"}).encode()
+    req = urllib.request.Request(base + "/", data=body, method="POST",
+        headers={"Accept": "application/json", "Content-Type": "application/json",
+                 "User-Agent": DESKTOP_UA})
+    d = _http_json(req, timeout=15)
+    if d.get("status") in ("tunnel", "redirect") and d.get("url"):
+        return {"is_playlist": False, "title": d.get("filename") or "YouTube video (Cobalt)",
+                "thumbnail": None, "duration": None, "uploader": "Cobalt fallback",
+                "view_count": None, "url": url, "available_heights": [1080, 720, 480, 360],
+                "direct_url": d["url"], "source": "cobalt"}
+    raise Exception("Cobalt: " + str(d.get("error") or d.get("status"))[:120])
+
+def invidious_fallback_info(url):
+    """Optional: Invidious instance API se stream info lo."""
+    base = os.environ.get("INVIDIOUS_INSTANCE", "").strip().rstrip("/")
+    vid = yt_video_id(url)
+    if not base or not vid: return None
+    req = urllib.request.Request(f"{base}/api/v1/videos/{vid}",
+        headers={"User-Agent": DESKTOP_UA, "Accept": "application/json"})
+    d = _http_json(req, timeout=12)
+    heights = sorted({int(f["resolution"].rstrip("p")) for f in
+                      (d.get("formatStreams") or []) + (d.get("adaptiveFormats") or [])
+                      if str(f.get("resolution", "")).rstrip("p").isdigit()}, reverse=True)
+    direct = next((f.get("url") for f in (d.get("formatStreams") or []) if f.get("url")), None)
+    return {"is_playlist": False, "title": d.get("title"), "thumbnail": None,
+            "duration": d.get("lengthSeconds"), "uploader": d.get("author"),
+            "view_count": d.get("viewCount"), "url": url,
+            "available_heights": heights or [720, 480, 360],
+            "direct_url": direct, "source": "invidious"}
+
+def youtube_fallback_info(url):
+    for fn in (cobalt_fallback_info, invidious_fallback_info):
+        try:
+            r = fn(url)
+            if r: return r
+        except Exception as e:
+            log.warning("%s fail: %s", fn.__name__, str(e)[:140])
+    return None
 
 def is_bot_block(e):
     s = str(e).lower()
@@ -151,11 +215,7 @@ def build_ydl_opts(quality, audio_format="mp3", subtitles=False, task_id=None, u
     if shutil.which("aria2c") and not is_youtube(url):
         opts.update({"external_downloader": "aria2c",
                      "external_downloader_args": ["-x","16","-s","16","-k","1M"]})
-    if is_youtube(url):
-        ea = youtube_extractor_args(player_client)
-        if ea: opts["extractor_args"] = ea
-        cf = youtube_cookie_file()
-        if cf: opts["cookiefile"] = cf
+    if is_youtube(url): apply_youtube_opts(opts, player_client)
     if task_id:
         def hook(d):
             with lock:
@@ -190,7 +250,11 @@ def health():
                     "ffmpeg": shutil.which("ffmpeg") is not None,
                     "auth_required": bool(AUTH_PASSWORD),
                     "yt_dlp": yt_dlp.version.__version__,
-                    "yt_cookies": bool(youtube_cookie_file())})
+                    "yt_cookies": bool(youtube_cookie_file()),
+                    "bgutil": bool(os.environ.get("BGUTIL_BASE_URL")),
+                    "proxy": bool(os.environ.get("YT_PROXY")),
+                    "cobalt": bool(os.environ.get("COBALT_API_URL")),
+                    "invidious": bool(os.environ.get("INVIDIOUS_INSTANCE"))})
 
 @app.route("/api/info", methods=["POST"])
 @require_auth
@@ -208,11 +272,7 @@ def api_info():
         clients = [None] + YT_CLIENTS if is_youtube(url) else [None]
         for client in clients:
             opts = base_opts(); opts["noplaylist"] = False
-            if is_youtube(url):
-                ea = youtube_extractor_args(client)
-                if ea: opts["extractor_args"] = ea
-                cf = youtube_cookie_file()
-                if cf: opts["cookiefile"] = cf
+            if is_youtube(url): apply_youtube_opts(opts, client)
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(url, download=False)
@@ -220,6 +280,10 @@ def api_info():
             except Exception as e:
                 last_err = e; log.warning("info client=%s fail: %s", client, str(e)[:140])
                 if not is_bot_block(e): break
+        if info is None and is_youtube(url):
+            fb = youtube_fallback_info(url)
+            if fb:
+                save_cached_info(url, fb); fb.pop("_cached_at", None); return jsonify(fb)
         if info is None: raise last_err or Exception("Info failed")
         is_playlist = bool(info.get("entries"))
         result = {"is_playlist": is_playlist, "title": info.get("title"),

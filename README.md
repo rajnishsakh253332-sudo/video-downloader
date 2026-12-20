@@ -71,3 +71,20 @@ YouTube datacenter (Railway) IP ko kabhi-kabhi "Sign in to confirm you're not a 
 ⚠️ Cookies = tumhara login. Kisi ko mat bhejna, GitHub par kabhi upload mat karna, sirf Railway Variables me daalna. Cookies kuch hafton me expire ho sakti hain, tab dobara export karna padega.
 
 Optional: `YT_PO_TOKEN` variable me PO token bhi de sakte ho agar kabhi mile.
+
+## YouTube bot-block — saare tareeke (2026-12-20, Rajnish ke code se)
+Sab env-gated hai: jo variable set nahi, wo feature band, kuch break nahi hota.
+Bina kisi config ke chalta hai: player clients retry (tv_embedded, tv, mweb,
+web_safari, ios, android_vr, android, web), player_skip webpage, force_ipv4.
+
+| Env var | Kya karta hai | Dusri service chahiye? |
+|---|---|---|
+| `YT_COOKIES` ya `YOUTUBE_COOKIES_B64` | Apni YouTube cookies (Netscape text ya base64) — sabse pakka fix | Nahi |
+| `YT_PO_TOKEN` | PO token seedha | Nahi |
+| `BGUTIL_BASE_URL` | bgutil-ytdlp-pot-provider se PO token auto (plugin requirements me hai). Example: `http://bgutil-provider.railway.internal:4416` | Haan — `brainicism/bgutil-ytdlp-pot-provider` image ko dusri Railway/SnapDeploy service bana kar deploy karo, phir uska internal/public URL yahan daalo |
+| `YT_PROXY` | YouTube ke liye proxy, example WARP: `socks5://127.0.0.1:40000` | Haan — WARP ke liye warp-cli sidecar chalana padega, default me nahi hai |
+| `COBALT_API_URL` | yt-dlp fail ho to apne Cobalt instance se direct stream. Example: `https://your-cobalt.up.railway.app` | Haan — `ghcr.io/imputnet/cobalt` ko dusri service deploy karo. Public api.cobalt.tools dusro ke project ke liye nahi hai |
+| `INVIDIOUS_INSTANCE` | yt-dlp fail ho to Invidious API se stream info. Example: `https://inv.example.com` | Instance URL chahiye; public instances datacenter IP bhi block kar sakte hain |
+
+Health check (`/api/health`) me flags dikhte hain: `yt_cookies`, `bgutil`,
+`proxy`, `cobalt`, `invidious` (sirf true/false, value kabhi nahi).
