@@ -88,3 +88,25 @@ web_safari, ios, android_vr, android, web), player_skip webpage, force_ipv4.
 
 Health check (`/api/health`) me flags dikhte hain: `yt_cookies`, `bgutil`,
 `proxy`, `cobalt`, `invidious` (sirf true/false, value kabhi nahi).
+
+## YouTube bot-block — round 2 (2026-12-20, Rajnish ke code se)
+- **curl_cffi + impersonate chrome**: `requirements.txt` me `curl_cffi` hai; app
+  YouTube opts me yt-dlp ka `ImpersonateTarget("chrome")` lagata hai taaki
+  server ki TLS pehchan asli Chrome jaisi lage. `YT_IMPERSONATE` env se
+  `firefox`/`safari` bhi chun sakte ho. curl_cffi na mile to feature khud
+  band ho jata hai, kuch break nahi hota. Health me `"impersonate": true`.
+- **Sleep intervals**: YouTube opts me `sleep_interval_requests=1`,
+  `sleep_interval=2`, `max_sleep_interval=5` — dheere request bhejne se
+  YouTube ko bot wala shak kam hota hai. (Info me kai client retry hote
+  hain, isliye request-sleep 1s rakha hai taaki site bahut slow na lage.)
+- **COBALT_API_KEY**: apne Cobalt instance par API key lagi ho to ye env
+  set karo; app `Authorization: Api-Key <key>` header bhejega.
+- **Residential proxy**: `YT_PROXY=http://user:pass@residential-proxy:port`
+  (example format hai, asli user/pass apne proxy provider se milega).
+  Credentials sirf Railway/SnapDeploy Variables me rakho, GitHub/code me kabhi nahi.
+- **Cloudflare WARP sidecar**: WARP ek free proxy hai; YouTube Cloudflare IP
+  ko aam taur par block nahi karta. Railway par WARP sidecar (Docker image,
+  jaise `caomingjun/warp` ya warp-cli wala container) dusri service bana kar
+  chalao, phir is app me `YT_PROXY=socks5://127.0.0.1:40000` set karo
+  (sidecar usi container/network me ho tabhi 127.0.0.1 chalega; alag
+  service ho to uska internal host:port use karo). Default me WARP nahi hai.

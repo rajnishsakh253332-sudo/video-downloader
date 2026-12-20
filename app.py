@@ -63,14 +63,42 @@ def youtube_extractor_args(client=None):
     if bg: ea["youtubepot-bgutilhttp"] = {"base_url": [bg]}
     return ea
 
+_impersonate_target = None
+def impersonate_target():
+    """curl_cffi se asli Chrome jaisi TLS pehchan (Rajnish round-2 code).
+    yt-dlp ko string nahi, ImpersonateTarget object chahiye. curl_cffi ya
+    support na ho to None — kuch break nahi hota."""
+    global _impersonate_target
+    if _impersonate_target is not None: return _impersonate_target or None
+    try:
+        import curl_cffi  # noqa: F401  (yt-dlp ka impersonate isi par chalta hai)
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+        name = os.environ.get("YT_IMPERSONATE", "chrome").strip() or "chrome"
+        _impersonate_target = ImpersonateTarget.from_str(name)
+    except Exception as e:
+        log.warning("impersonate unavailable: %s", str(e)[:120])
+        _impersonate_target = ""
+    return _impersonate_target or None
+
 def apply_youtube_opts(opts, client=None):
     """Rajnish ke bot-block fixes: clients, cookies, PO token, proxy, IPv4."""
     opts["extractor_args"] = youtube_extractor_args(client)
     opts["force_ipv4"] = True
     cf = youtube_cookie_file()
     if cf: opts["cookiefile"] = cf
+    # Residential/WARP proxy: http://user:pass@host:port ya socks5://127.0.0.1:40000
+    # Credentials sirf env me, code/GitHub me kabhi nahi.
     proxy = os.environ.get("YT_PROXY", "").strip()
     if proxy: opts["proxy"] = proxy
+    imp = impersonate_target()
+    if imp: opts["impersonate"] = imp
+    # Dheere request = YouTube ko kam shak (Rajnish: sleep 2/5/1). Lekin
+    # info me 9 client retry hain, har attempt par 2s sleep user ko bahut
+    # slow lagega; isliye requests ke beech 1s (sleep_interval_requests)
+    # aur download fragments par 2-5s rakha hai.
+    opts["sleep_interval_requests"] = 1
+    opts["sleep_interval"] = 2
+    opts["max_sleep_interval"] = 5
     return opts
 
 def yt_video_id(url):
@@ -86,9 +114,11 @@ def cobalt_fallback_info(url):
     base = os.environ.get("COBALT_API_URL", "").strip().rstrip("/")
     if not base: return None
     body = json.dumps({"url": url, "videoQuality": "1080"}).encode()
-    req = urllib.request.Request(base + "/", data=body, method="POST",
-        headers={"Accept": "application/json", "Content-Type": "application/json",
-                 "User-Agent": DESKTOP_UA})
+    headers = {"Accept": "application/json", "Content-Type": "application/json",
+               "User-Agent": DESKTOP_UA}
+    cobalt_key = os.environ.get("COBALT_API_KEY", "").strip()
+    if cobalt_key: headers["Authorization"] = f"Api-Key {cobalt_key}"
+    req = urllib.request.Request(base + "/", data=body, method="POST", headers=headers)
     d = _http_json(req, timeout=15)
     if d.get("status") in ("tunnel", "redirect") and d.get("url"):
         return {"is_playlist": False, "title": d.get("filename") or "YouTube video (Cobalt)",
@@ -254,7 +284,8 @@ def health():
                     "bgutil": bool(os.environ.get("BGUTIL_BASE_URL")),
                     "proxy": bool(os.environ.get("YT_PROXY")),
                     "cobalt": bool(os.environ.get("COBALT_API_URL")),
-                    "invidious": bool(os.environ.get("INVIDIOUS_INSTANCE"))})
+                    "invidious": bool(os.environ.get("INVIDIOUS_INSTANCE")),
+                    "impersonate": bool(impersonate_target())})
 
 @app.route("/api/info", methods=["POST"])
 @require_auth
