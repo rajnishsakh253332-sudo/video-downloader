@@ -1,4 +1,4 @@
-import os, re, time, json, uuid, shutil, hashlib, threading, logging
+import os, re, time, json, uuid, shutil, hashlib, threading, logging, base64, tempfile
 from functools import wraps
 from collections import defaultdict
 from flask import Flask, request, jsonify, send_file, render_template, Response, stream_with_context
@@ -28,6 +28,42 @@ progress_store = {}; lock = threading.Lock()
 rate_limit_store = defaultdict(list); rate_lock = threading.Lock()
 
 DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
+
+# --- YouTube bot-block hardening (2026-12-20) ---
+# Railway datacenter IP ko YouTube kabhi-kabhi "Sign in to confirm you're not
+# a bot" bolta hai. Fix: (1) kai player clients ek-ek karke try, (2) optional
+# apni YouTube cookies (YT_COOKIES env: Netscape format ya uska base64),
+# (3) optional PO token (YT_PO_TOKEN env). Cookies kabhi code me hardcode nahi.
+YT_CLIENTS = ["tv", "ios", "mweb", "web_safari", "android_vr", "android", "web"]
+_cookie_file = None
+def youtube_cookie_file():
+    global _cookie_file
+    if _cookie_file is not None: return _cookie_file or None
+    path = os.environ.get("YT_COOKIES_FILE", "")
+    if path and os.path.exists(path):
+        _cookie_file = path; return path
+    raw = os.environ.get("YT_COOKIES", "").strip()
+    if raw:
+        try:
+            text = raw if raw.startswith("#") or "\t" in raw else base64.b64decode(raw).decode()
+            fd, tmp = tempfile.mkstemp(prefix="yt-cookies-", suffix=".txt")
+            with os.fdopen(fd, "w") as f: f.write(text)
+            os.chmod(tmp, 0o600); _cookie_file = tmp; return tmp
+        except Exception as e:
+            log.warning("YT_COOKIES parse fail: %s", e)
+    _cookie_file = ""; return None
+
+def youtube_extractor_args(client=None):
+    args = {}
+    if client: args["player_client"] = [client]
+    po = os.environ.get("YT_PO_TOKEN", "").strip()
+    if po: args["po_token"] = [f"web+{po}"]
+    return {"youtube": args} if args else None
+
+def is_bot_block(e):
+    s = str(e).lower()
+    return any(k in s for k in ("not a bot", "sign in to confirm", "403", "forbidden", "login required"))
+
 def base_opts():
     # Environment fixes (same as Telegram bot): SSL cert check off for this
     # VM's proxy, desktop UA (mobile UA gets blocked by Instagram).
@@ -38,7 +74,11 @@ def base_opts():
 def friendly_error(e, url=""):
     s = str(e)
     if "youtube" in url.lower() or "youtu.be" in url.lower():
-        return "YouTube ne is server ko block kiya bro (datacenter IP). Instagram/Facebook/TikTok chalega. Reason: " + s[:140]
+        if is_bot_block(e):
+            return ("YouTube ne server IP ko bot samajhkar rok diya bro. Thodi der baad phir try karo, "
+                    "ya apni YouTube cookies YT_COOKIES me daalo (README me steps hain). "
+                    "Instagram/Facebook/TikTok abhi bhi chalega. Reason: " + s[:120])
+        return "YouTube download fail bro. Reason: " + s[:160]
     if "login" in s.lower() or "private" in s.lower():
         return "Ye video private hai ya login mang raha hai bro, isliye download nahi ho sakta."
     return s[:200]
@@ -111,8 +151,11 @@ def build_ydl_opts(quality, audio_format="mp3", subtitles=False, task_id=None, u
     if shutil.which("aria2c") and not is_youtube(url):
         opts.update({"external_downloader": "aria2c",
                      "external_downloader_args": ["-x","16","-s","16","-k","1M"]})
-    if is_youtube(url) and player_client:
-        opts["extractor_args"] = {"youtube": {"player_client": [player_client]}}
+    if is_youtube(url):
+        ea = youtube_extractor_args(player_client)
+        if ea: opts["extractor_args"] = ea
+        cf = youtube_cookie_file()
+        if cf: opts["cookiefile"] = cf
     if task_id:
         def hook(d):
             with lock:
@@ -146,7 +189,8 @@ def health():
     return jsonify({"status": "ok", "aria2c": shutil.which("aria2c") is not None,
                     "ffmpeg": shutil.which("ffmpeg") is not None,
                     "auth_required": bool(AUTH_PASSWORD),
-                    "yt_dlp": yt_dlp.version.__version__})
+                    "yt_dlp": yt_dlp.version.__version__,
+                    "yt_cookies": bool(youtube_cookie_file())})
 
 @app.route("/api/info", methods=["POST"])
 @require_auth
@@ -159,10 +203,24 @@ def api_info():
     cached = get_cached_info(url)
     if cached:
         cached.pop("_cached_at", None); return jsonify(cached)
-    opts = base_opts(); opts["noplaylist"] = False
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            info = ydl.extract_info(url, download=False)
+        info = None; last_err = None
+        clients = [None] + YT_CLIENTS if is_youtube(url) else [None]
+        for client in clients:
+            opts = base_opts(); opts["noplaylist"] = False
+            if is_youtube(url):
+                ea = youtube_extractor_args(client)
+                if ea: opts["extractor_args"] = ea
+                cf = youtube_cookie_file()
+                if cf: opts["cookiefile"] = cf
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+                break
+            except Exception as e:
+                last_err = e; log.warning("info client=%s fail: %s", client, str(e)[:140])
+                if not is_bot_block(e): break
+        if info is None: raise last_err or Exception("Info failed")
         is_playlist = bool(info.get("entries"))
         result = {"is_playlist": is_playlist, "title": info.get("title"),
                   "thumbnail": info.get("thumbnail"), "duration": info.get("duration"),
@@ -204,7 +262,7 @@ def api_download():
     def run():
         try:
             # YouTube datacenter IP block kare toh alag player clients try karo
-            clients = [None, "android", "ios", "tv", "mweb", "web"] if is_youtube(url) else [None]
+            clients = [None] + YT_CLIENTS if is_youtube(url) else [None]
             info = None; last_err = None
             for client in clients:
                 # purani partial files saaf karo taaki galat file na uthe

@@ -59,3 +59,15 @@ Notes:
 - Battery optimization me Termux ko "Unrestricted / Don't optimize" kar do, warna lambe download beech me ruk sakte hain.
 - Ye sirf usi phone par `localhost:5000` se khulega — public link nahi banta. Dusre device se chahiye toh same Wi-Fi par phone ka IP use karo (`http://<phone-ip>:5000`), lekin tab password aur bhi zaroori hai.
 - Band karne ke liye Termux me `Ctrl+C` dabao; dobara chalane ke liye `cd video-downloader && python app.py` (env dobara set karna hoga, ya `.env` file bana kar wahan likh do).
+
+## YouTube bot-block fix (2026-12-20)
+YouTube datacenter (Railway) IP ko kabhi-kabhi "Sign in to confirm you're not a bot" bolkar rok deta hai. App ab info + download dono me kai player clients (tv, ios, mweb, web_safari, android_vr, android, web) ek-ek karke try karta hai, aur yt-dlp hamesha latest install hota hai.
+
+### Apni YouTube cookies daalna (sabse pakka fix)
+1. Phone/PC browser me apne YouTube account se login karo.
+2. "Get cookies.txt LOCALLY" jaisi extension se youtube.com ki cookies Netscape format me export karo. (Phone par mushkil ho to kisi dost ke PC se 2 minute lagega.)
+3. Railway dashboard → apni service → Variables → naya variable `YT_COOKIES` banao aur poora cookies text paste kar do (ya uska base64). Save karte hi redeploy hoga.
+4. Health check me `"yt_cookies": true` dikhe to cookies lag gayi.
+⚠️ Cookies = tumhara login. Kisi ko mat bhejna, GitHub par kabhi upload mat karna, sirf Railway Variables me daalna. Cookies kuch hafton me expire ho sakti hain, tab dobara export karna padega.
+
+Optional: `YT_PO_TOKEN` variable me PO token bhi de sakte ho agar kabhi mile.
