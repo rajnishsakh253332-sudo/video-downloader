@@ -36,6 +36,11 @@ DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTM
 # (3) optional PO token (YT_PO_TOKEN env). Cookies kabhi code me hardcode nahi.
 YT_CLIENTS = ["tv_embedded", "tv", "mweb", "web_safari", "ios", "android_vr", "android", "web"]
 _cookie_file = None
+def _env_off(name):
+    v = os.environ.get(name, "").strip()
+    return "" if v.lower() in ("", "none", "off", "disabled", "false", "0") else v
+
+
 def youtube_cookie_file():
     global _cookie_file
     if _cookie_file is not None: return _cookie_file or None
@@ -59,7 +64,7 @@ def youtube_extractor_args(client=None):
     po = os.environ.get("YT_PO_TOKEN", "").strip()
     if po: args["po_token"] = [f"web+{po}"]
     ea = {"youtube": args}
-    bg = os.environ.get("BGUTIL_BASE_URL", "").strip()
+    bg = _env_off("BGUTIL_BASE_URL")
     if bg: ea["youtubepot-bgutilhttp"] = {"base_url": [bg]}
     return ea
 
@@ -88,7 +93,7 @@ def apply_youtube_opts(opts, client=None):
     if cf: opts["cookiefile"] = cf
     # Residential/WARP proxy: http://user:pass@host:port ya socks5://127.0.0.1:40000
     # Credentials sirf env me, code/GitHub me kabhi nahi.
-    proxy = os.environ.get("YT_PROXY", "").strip()
+    proxy = _env_off("YT_PROXY")
     if proxy: opts["proxy"] = proxy
     imp = impersonate_target()
     if imp: opts["impersonate"] = imp
@@ -111,7 +116,7 @@ def _http_json(req, timeout=12):
 
 def cobalt_fallback_info(url):
     """Optional: apna Cobalt instance (COBALT_API_URL) se direct stream lo."""
-    base = os.environ.get("COBALT_API_URL", "").strip().rstrip("/")
+    base = _env_off("COBALT_API_URL").rstrip("/")
     if not base: return None
     body = json.dumps({"url": url, "videoQuality": "1080"}).encode()
     headers = {"Accept": "application/json", "Content-Type": "application/json",
@@ -129,7 +134,7 @@ def cobalt_fallback_info(url):
 
 def invidious_fallback_info(url):
     """Optional: Invidious instance API se stream info lo."""
-    base = os.environ.get("INVIDIOUS_INSTANCE", "").strip().rstrip("/")
+    base = _env_off("INVIDIOUS_INSTANCE").rstrip("/")
     vid = yt_video_id(url)
     if not base or not vid: return None
     req = urllib.request.Request(f"{base}/api/v1/videos/{vid}",
@@ -281,10 +286,10 @@ def health():
                     "auth_required": bool(AUTH_PASSWORD),
                     "yt_dlp": yt_dlp.version.__version__,
                     "yt_cookies": bool(youtube_cookie_file()),
-                    "bgutil": bool(os.environ.get("BGUTIL_BASE_URL")),
-                    "proxy": bool(os.environ.get("YT_PROXY")),
-                    "cobalt": bool(os.environ.get("COBALT_API_URL")),
-                    "invidious": bool(os.environ.get("INVIDIOUS_INSTANCE")),
+                    "bgutil": bool(_env_off("BGUTIL_BASE_URL")),
+                    "proxy": bool(_env_off("YT_PROXY")),
+                    "cobalt": bool(_env_off("COBALT_API_URL")),
+                    "invidious": bool(_env_off("INVIDIOUS_INSTANCE")),
                     "impersonate": bool(impersonate_target())})
 
 @app.route("/api/info", methods=["POST"])
