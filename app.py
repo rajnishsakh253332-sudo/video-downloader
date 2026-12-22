@@ -170,6 +170,43 @@ def base_opts():
             "retries": 5, "fragment_retries": 5, "extractor_retries": 2,
             "socket_timeout": 30, "http_headers": {"User-Agent": DESKTOP_UA}}
 
+# --- Instagram login-block hardening (2026-12-22, Savesta reel case) ---
+# Kuch reels bina login ke server ko "empty media response" deti hain.
+# Savesta phone par chalta hai isliye block nahi hota; server ke liye
+# fix: (1) Chrome impersonate, (2) optional apni Instagram cookies
+# (IG_COOKIES env, Netscape ya base64; kabhi code me hardcode nahi),
+# (3) alag-alag UA se retry, (4) optional IG_PROXY.
+_ig_cookie_file = None
+def instagram_cookie_file():
+    global _ig_cookie_file
+    if _ig_cookie_file is not None: return _ig_cookie_file or None
+    raw = (os.environ.get("IG_COOKIES", "") or os.environ.get("INSTAGRAM_COOKIES_B64", "")).strip()
+    if raw and raw.lower() not in ("none", "off", "disabled", "false", "0"):
+        try:
+            text = raw if raw.startswith("#") or "\t" in raw else base64.b64decode(raw).decode()
+            fd, tmp = tempfile.mkstemp(prefix="ig-cookies-", suffix=".txt")
+            with os.fdopen(fd, "w") as f: f.write(text)
+            os.chmod(tmp, 0o600); _ig_cookie_file = tmp; return tmp
+        except Exception as e:
+            log.warning("IG_COOKIES parse fail: %s", e)
+    _ig_cookie_file = ""; return None
+
+IG_UAS = [DESKTOP_UA,
+          "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+          "Instagram 315.0.0.35.109 Android (33/13; 420dpi; 1080x2400; samsung; SM-G991B; o1s; exynos2100; en_US; 543496889)"]
+def is_instagram(url):
+    return "instagram.com" in url.lower()
+def apply_instagram_opts(opts, ua=None):
+    if ua: opts["http_headers"] = {"User-Agent": ua}
+    cf = instagram_cookie_file()
+    if cf: opts["cookiefile"] = cf
+    proxy = _env_off("IG_PROXY") or _env_off("YT_PROXY")
+    if proxy: opts["proxy"] = proxy
+    imp = impersonate_target()
+    if imp and ua == DESKTOP_UA: opts["impersonate"] = imp
+    opts["sleep_interval_requests"] = 1
+    return opts
+
 def friendly_error(e, url=""):
     s = str(e)
     if "youtube" in url.lower() or "youtu.be" in url.lower():
@@ -178,6 +215,10 @@ def friendly_error(e, url=""):
                     "ya apni YouTube cookies YT_COOKIES me daalo (README me steps hain). "
                     "Instagram/Facebook/TikTok abhi bhi chalega. Reason: " + s[:120])
         return "YouTube download fail bro. Reason: " + s[:160]
+    if "instagram" in url.lower() and ("empty media" in s.lower() or "login" in s.lower() or "401" in s):
+        return ("Instagram ne is reel ko bina login ke server ko dene se mana kar diya bro. "
+                "Dusri reels chalengi; is wali ke liye apni Instagram cookies IG_COOKIES me "
+                "daalni hongi (README me steps hain) ya phone app se download karo.")
     if "login" in s.lower() or "private" in s.lower():
         return "Ye video private hai ya login mang raha hai bro, isliye download nahi ho sakta."
     return s[:200]
@@ -251,6 +292,7 @@ def build_ydl_opts(quality, audio_format="mp3", subtitles=False, task_id=None, u
         opts.update({"external_downloader": "aria2c",
                      "external_downloader_args": ["-x","16","-s","16","-k","1M"]})
     if is_youtube(url): apply_youtube_opts(opts, player_client)
+    if is_instagram(url): apply_instagram_opts(opts, DESKTOP_UA)
     if task_id:
         def hook(d):
             with lock:
@@ -286,6 +328,7 @@ def health():
                     "auth_required": bool(AUTH_PASSWORD),
                     "yt_dlp": yt_dlp.version.__version__,
                     "yt_cookies": bool(youtube_cookie_file()),
+                    "ig_cookies": bool(instagram_cookie_file()),
                     "bgutil": bool(_env_off("BGUTIL_BASE_URL")),
                     "proxy": bool(_env_off("YT_PROXY")),
                     "cobalt": bool(_env_off("COBALT_API_URL")),
@@ -305,16 +348,18 @@ def api_info():
         cached.pop("_cached_at", None); return jsonify(cached)
     try:
         info = None; last_err = None
-        clients = [None] + YT_CLIENTS if is_youtube(url) else [None]
+        clients = [None] + YT_CLIENTS if is_youtube(url) else (IG_UAS if is_instagram(url) else [None])
         for client in clients:
             opts = base_opts(); opts["noplaylist"] = False
             if is_youtube(url): apply_youtube_opts(opts, client)
+            if is_instagram(url): apply_instagram_opts(opts, client)
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(url, download=False)
                 break
             except Exception as e:
                 last_err = e; log.warning("info client=%s fail: %s", client, str(e)[:140])
+                if is_instagram(url): continue
                 if not is_bot_block(e): break
         if info is None and is_youtube(url):
             fb = youtube_fallback_info(url)

@@ -110,3 +110,12 @@ Health check (`/api/health`) me flags dikhte hain: `yt_cookies`, `bgutil`,
   chalao, phir is app me `YT_PROXY=socks5://127.0.0.1:40000` set karo
   (sidecar usi container/network me ho tabhi 127.0.0.1 chalega; alag
   service ho to uska internal host:port use karo). Default me WARP nahi hai.
+
+## Instagram login-block (2026-12-22)
+Kuch reels bina login ke server ko "empty media response" deti hain
+(Savesta jaise phone apps isliye chal jate hain kyunki wo phone par
+download karte hain, server par nahi). Website me ab Chrome impersonate
++ 3 alag UA retry hai. Pakka fix: apni Instagram cookies `IG_COOKIES`
+env me daalo (Netscape cookies.txt ya uska base64) — cookies kabhi
+chat/GitHub me mat daalo, sirf Railway Variables me. Dusra Instagram
+account use karna safe hai.
